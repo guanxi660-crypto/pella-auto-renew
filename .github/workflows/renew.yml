@@ -68,9 +68,12 @@ jobs:
           # workflow_ref 形如 owner/repo/.github/workflows/renew.yml@refs/heads/main
           WF_PATH=$(printf '%s' "$THIS_PATH" | cut -d@ -f1 | sed 's#^[^/]*/[^/]*/##')
           echo "workflow 文件: $WF_PATH"
-          # 仓库级 runs 接口，不依赖 workflow id；结果自带 path 字段
+          # 仓库级 runs 接口，不依赖 workflow id；结果自带 path 字段。
+          # 不要在 --jq 里用 --arg：gh 的 --jq 只收一个表达式，多传参数会整条报错，
+          # 结果 runs.tsv 变成空文件、清理步骤空转。路径过滤交给 awk。
           gh api "repos/$GH_REPO/actions/runs?per_page=100" \
-            --jq --arg p "$WF_PATH" '.workflow_runs[] | select(.path == $p) | [.id, .conclusion, .created_at] | @tsv' \
+            --jq '.workflow_runs[] | [.id, .conclusion, .created_at, .path] | @tsv' \
+            | awk -F'\t' -v p="$WF_PATH" '$4 == p {print $1 "\t" $2 "\t" $3}' \
             | sort -k3,3r > runs.tsv
           echo "本 workflow 运行记录共 $(wc -l < runs.tsv) 条"
           KEEP=" $THIS_RUN "
