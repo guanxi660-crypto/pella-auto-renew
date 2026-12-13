@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v6
 
@@ -53,3 +54,37 @@ jobs:
             git commit -m "Update time $(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S')"
             git push origin main
           fi
+      # 清理历史运行记录：保留本次运行 + 最近一次成功的运行，其余删除。
+      # 注意：本步骤跑在本次运行内部，本次的 conclusion 此刻仍是 in_progress，
+      # 所以"最近一次成功"指的是上一次跑成功的那条。
+      - name: 🧹 清理历史运行记录
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          THIS_RUN: ${{ github.run_id }}
+          THIS_PATH: ${{ github.workflow_ref }}
+        run: |
+          # workflow_ref 形如 owner/repo/.github/workflows/renew.yml@refs/heads/main
+          WF_PATH=$(printf '%s' "$THIS_PATH" | cut -d@ -f1 | sed 's#^[^/]*/[^/]*/##')
+          echo "workflow 文件: $WF_PATH"
+          # 仓库级 runs 接口，不依赖 workflow id；结果自带 path 字段
+          gh api "repos/$GH_REPO/actions/runs?per_page=100" \
+            --jq --arg p "$WF_PATH" '.workflow_runs[] | select(.path == $p) | [.id, .conclusion, .created_at] | @tsv' \
+            | sort -k3,3r > runs.tsv
+          echo "本 workflow 运行记录共 $(wc -l < runs.tsv) 条"
+          KEEP=" $THIS_RUN "
+          LATEST_OK=$(awk -v t="$THIS_RUN" '$2 == "success" && $1 != t {print $1; exit}' runs.tsv)
+          if [ -n "$LATEST_OK" ]; then
+            KEEP="$KEEP$LATEST_OK "
+          fi
+          echo "保留:$KEEP"
+          # </dev/null 必须加：gh 会读 stdin，不重定向就会把 runs.tsv 剩下的行吃掉
+          while read -r RID CONC CREATED; do
+            case "$KEEP" in *" $RID "*) continue ;; esac
+            echo "删除 run $RID ($CONC, $CREATED)"
+            if ! gh api -X DELETE "repos/$GH_REPO/actions/runs/$RID" </dev/null; then
+              echo "删除 $RID 失败，忽略"
+            fi
+          done < runs.tsv
+          echo "清理完成"
