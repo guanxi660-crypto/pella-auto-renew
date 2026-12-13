@@ -60,6 +60,15 @@ JS_EXPIRY = """() => {
     return m ? m[0].trim() : "";
 }"""
 
+JS_LOGGED_IN = """() => {
+    const t = document.body.innerText || "";
+    // 登录页/未登录只会出现 LOGIN / SIGN UP，且没有侧边导航
+    if (/SIGN UP|LOG IN|LOGIN/i.test(t)) return false;
+    const nav = [...document.querySelectorAll("a,button,div")]
+        .some(el => /^(Overview|Manage|Files|Addons|Backups|Settings)$/.test(el.textContent.trim()));
+    return nav || /RESTART|START/i.test(t);
+}"""
+
 JS_CLAIM_LINKS = """() => {
     const links = [...document.querySelectorAll("a")].filter(a =>
         a.offsetParent !== null && a.textContent.includes("Claim 16 Hours")
@@ -134,18 +143,23 @@ async def main():
         print("打开服务器页", SERVER_URL)
         await page.goto(SERVER_URL, {"waitUntil": "networkidle2", "timeout": 60000})
         await asyncio.sleep(3)
+        logged_in = False
         for _ in range(30):
             if "/server/" not in page.url:
-                break
+                break  # 被重定向走 = 未登录
             expiry_before = await page.evaluate(JS_EXPIRY) or ""
-            if expiry_before:
+            logged_in = await page.evaluate(JS_LOGGED_IN)
+            # 登录成功即可继续；到期时间读不到不算失败（PENDING/未部署时本来就没有）
+            if logged_in:
                 break
             await asyncio.sleep(1)
-        if "/server/" not in page.url or not expiry_before:
+        if "/server/" not in page.url or not logged_in:
             print("cookie 已失效（未登录，当前 URL:", page.url, "）")
             await page.screenshot({"path": "login_fail.png"})
             tg_send("🇺🇸 Pella 续期通知\n❌ 续期失败：cookie 已失效（未登录），请重新从浏览器导出 PELLA_COOKIE。")
             sys.exit(1)
+        if not expiry_before:
+            print("已登录，但页面上没有到期时间（服务器可能处于 PENDING/未部署状态）")
         print("登录成功，当前 URL:", page.url)
 
         # ---- 服务器详情页：读剩余时间，找可领取的链接 ----
