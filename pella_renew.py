@@ -5,7 +5,7 @@
 （每条 +16 小时，每天刷新两条）-> 读新的剩余有效期 -> 点 RESTART 重启一次
 （领完不重启节点不恢复；面板上没有一键 Redeploy，New Deploy 要重新传 zip，
 RESTART 即等效操作）-> TG 通知。
-环境变量：PELLA_EMAIL / PELLA_PASSWORD / TG_BOT_TOKEN / TG_CHAT_ID / SERVER_URL
+环境变量：PELLA_COOKIE / TG_BOT_TOKEN / TG_CHAT_ID / SERVER_URL / CHROMIUM_PATH（可选，浏览器路径）
 """
 import asyncio
 import os
@@ -14,14 +14,12 @@ import sys
 
 import requests
 
-PELLA_EMAIL = os.environ.get("PELLA_EMAIL", "")
-PELLA_PASSWORD = os.environ.get("PELLA_PASSWORD", "")
+PELLA_COOKIE = os.environ.get("PELLA_COOKIE", "")
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
 SERVER_URL = os.environ.get(
     "SERVER_URL", "https://www.pella.app/server/82b2b0c4d8574074baec5809a20301b8"
 )
-LOGIN_URL = "https://www.pella.app/login"
 
 
 def short_expiry(s):
@@ -45,28 +43,6 @@ def tg_send(text):
     except Exception as e:
         print("TG 通知失败:", e)
 
-
-JS_FIND_EMAIL = """() => {
-    const cands = [
-        "input[placeholder*='email' i]",
-        "input[placeholder*='Email']",
-        "input[name='identifier']",
-        "input[name='email']",
-        "input[type='email']",
-        "input[aria-label*='Email' i]",
-    ];
-    for (const sel of cands) {
-        const el = document.querySelector(sel);
-        if (el && el.offsetParent !== null) return el;
-    }
-    return null;
-}"""
-
-JS_FIND_PASSWORD = """() => {
-    const el = document.querySelector("input[type='password']");
-    if (el && el.offsetParent !== null) return el;
-    return null;
-}"""
 
 JS_FIND_BUTTON = """(label) => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.offsetParent !== null);
@@ -114,54 +90,16 @@ async def wait_for(page, js, timeout=30000, poll=1000):
     return None
 
 
-JS_FIELD_LEN = """(kind) => {
-    if (kind === 'email') {
-        const cands = [...document.querySelectorAll('input')].filter(i => i.offsetParent !== null);
-        const el = cands.find(i =>
-            (i.placeholder && /email/i.test(i.placeholder)) ||
-            (i.name && /identifier|email/i.test(i.name)) ||
-            (i.type === 'email')
-        );
-        return el ? el.value.length : -1;
-    }
-    const el = [...document.querySelectorAll("input[type='password']")].find(i => i.offsetParent !== null);
-    return el ? el.value.length : -1;
-}"""
-
-
-async def type_robust(page, kind, value):
-    """点进输入框后用真实键盘事件逐字输入（确保 React 状态同步），
-    填完核对字符数，丢字符就清空重输，最多 3 次。返回最终字符数。"""
-    find_js = JS_FIND_EMAIL if kind == "email" else JS_FIND_PASSWORD
-    length = -1
-    for attempt in range(3):
-        el = await find_handle(page, find_js)
-        if not el:
-            return -1
-        await el.click()
-        await asyncio.sleep(0.3)
-        await page.keyboard.down("Control")
-        await page.keyboard.press("KeyA")
-        await page.keyboard.up("Control")
-        await page.keyboard.press("Backspace")
-        await page.keyboard.type(value, {"delay": 50})
-        await asyncio.sleep(0.5)
-        length = await page.evaluate(JS_FIELD_LEN, kind)
-        print(f"{kind} 填入后字符数: {length} 期望: {len(value)} (尝试 {attempt + 1})")
-        if length == len(value):
-            return length
-    return length
-
-
 async def main():
     from pyppeteer import launch
 
-    if not PELLA_EMAIL or not PELLA_PASSWORD:
-        print("缺少 PELLA_EMAIL 或 PELLA_PASSWORD")
+    if not PELLA_COOKIE:
+        print("缺少 PELLA_COOKIE")
         sys.exit(2)
 
     browser = await launch(
         headless=True,
+        executablePath=os.environ.get("CHROMIUM_PATH") or None,
         args=[
             "--no-sandbox",
             "--disable-setuid-sandbox",
@@ -176,65 +114,37 @@ async def main():
     expiry_before = ""
     expiry_after = ""
     try:
-        # ---- 登录（Clerk 多步：邮箱 -> Continue -> 密码 -> Continue/Sign in）----
-        print("打开登录页", LOGIN_URL)
-        await page.goto(LOGIN_URL, {"waitUntil": "networkidle2", "timeout": 60000})
-        await asyncio.sleep(2)
-        email_len = await type_robust(page, "email", PELLA_EMAIL)
-        if email_len < 0:
-            print("找不到邮箱输入框")
+        # ---- 登录（注入 Clerk 会话 cookie __client，替代邮箱密码登录）----
+        # pyppeteer 的 page.setCookie 在导航前会静默丢弃 cookie，这里走 CDP。
+        print("注入 cookie")
+        session = await page.target.createCDPSession()
+        ok = await session.send("Network.setCookie", {
+            "name": "__client",
+            "value": PELLA_COOKIE,
+            "domain": ".pella.app",
+            "path": "/",
+            "secure": True,
+            "httpOnly": True,
+        })
+        if not ok.get("success"):
+            print("cookie 注入失败")
             await page.screenshot({"path": "login_fail.png"})
-            tg_send("Pella 续期失败：登录页找不到邮箱输入框（页面可能变了）。")
+            tg_send("Pella 续期失败：cookie 注入失败。")
             sys.exit(1)
-        if email_len != len(PELLA_EMAIL):
-            print("邮箱未完整填入")
-            await page.screenshot({"path": "login_fail.png"})
-            tg_send("Pella 续期失败：邮箱框未完整填入。")
-            sys.exit(1)
-        cont = await find_handle(page, JS_FIND_BUTTON, "Continue")
-        if not cont:
-            print("找不到 Continue 按钮")
-            sys.exit(1)
-        await cont.click()
-        print("已点 Continue，等密码框...")
-        pwd_ready = await wait_for(
-            page,
-            "() => { const el = document.querySelector(\"input[type='password']\");"
-            " return !!(el && el.offsetParent !== null); }",
-            timeout=30000,
-        )
-        if not pwd_ready:
-            print("点 Continue 后 30 秒未出现密码框")
-            await page.screenshot({"path": "login_fail.png"})
-            tg_send("Pella 续期失败：点 Continue 后未出现密码框。")
-            sys.exit(1)
-        pwd_len = await type_robust(page, "password", PELLA_PASSWORD)
-        if pwd_len != len(PELLA_PASSWORD):
-            print("密码未完整填入")
-            await page.screenshot({"path": "login_fail.png"})
-            tg_send("Pella 续期失败：密码框未完整填入。")
-            sys.exit(1)
-        submit = await find_handle(page, JS_FIND_BUTTON, "Continue")
-        if not submit:
-            submit = await find_handle(page, JS_FIND_BUTTON, "Sign in")
-        if not submit:
-            print("找不到提交按钮")
-            sys.exit(1)
-        await submit.click()
-        print("已提交登录，等跳转...")
+        print("打开服务器页", SERVER_URL)
+        await page.goto(SERVER_URL, {"waitUntil": "networkidle2", "timeout": 60000})
+        await asyncio.sleep(3)
         for _ in range(30):
-            url = page.url
-            if "/login" not in url:
+            if "/server/" not in page.url:
+                break
+            expiry_before = await page.evaluate(JS_EXPIRY) or ""
+            if expiry_before:
                 break
             await asyncio.sleep(1)
-        if "/login" in page.url:
-            print("登录后仍停留在登录页，登录失败，当前 URL:", page.url)
-            err_text = await page.evaluate(
-                "() => document.body.innerText.slice(0, 800)"
-            )
-            print("登录页可见文字:", err_text)
+        if "/server/" not in page.url or not expiry_before:
+            print("cookie 已失效（未登录，当前 URL:", page.url, "）")
             await page.screenshot({"path": "login_fail.png"})
-            tg_send("🇺🇸 Pella 续期通知\n❌ 续期失败：登录未成功（仍停留在登录页），请检查账号密码。")
+            tg_send("🇺🇸 Pella 续期通知\n❌ 续期失败：cookie 已失效（未登录），请重新从浏览器导出 PELLA_COOKIE。")
             sys.exit(1)
         print("登录成功，当前 URL:", page.url)
 

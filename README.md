@@ -10,8 +10,8 @@ Pella.app 免费服务器自动续期：每天定时登录面板，领取所有�
 - 每条领取成功 +16 小时，两条都领 = +32 小时/天，服务器每天消耗 24 小时，
   净增约 8 小时/天，续得上。
 - 链接每 24 小时刷新一次；领过后按钮变 "Claimed"。
-- 登录页为 Clerk 多步表单（先邮箱 -> Continue -> 密码），登录页无
-  Cloudflare Turnstile，可直接用无头浏览器登录。
+- 登录方式为注入 Clerk 会话 cookie `__client`（浏览器 DevTools 里复制），
+  不需要邮箱密码；cookie 失效后重新导出一次即可。
 
 ## 定时
 
@@ -22,8 +22,7 @@ Pella.app 免费服务器自动续期：每天定时登录面板，领取所有�
 
 | Secret | 说明 |
 |---|---|
-| `PELLA_EMAIL` | Pella 账号邮箱 |
-| `PELLA_PASSWORD` | Pella 账号密码 |
+| `PELLA_COOKIE` | 浏览器 Cookie 里 `__client` 的值（登录 pella 后在 DevTools → Application → Cookies 里复制） |
 | `TG_BOT_TOKEN` | Telegram 机器人 token（通知用） |
 | `TG_CHAT_ID` | Telegram 通知目标 chat id |
 

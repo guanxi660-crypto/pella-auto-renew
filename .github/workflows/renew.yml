@@ -25,8 +25,7 @@ jobs:
 
       - name: 🚀 运行续期脚本
         env:
-          PELLA_EMAIL: ${{ secrets.PELLA_EMAIL }}
-          PELLA_PASSWORD: ${{ secrets.PELLA_PASSWORD }}
+          PELLA_COOKIE: ${{ secrets.PELLA_COOKIE }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: |
