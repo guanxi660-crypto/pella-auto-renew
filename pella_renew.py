@@ -86,8 +86,14 @@ JS_API = """async (path, method) => {
         opt.headers["Content-Type"] = "application/json";
         opt.body = "{}";
     }
-    const r = await fetch("https://api.pella.app" + path, opt);
-    return JSON.stringify({ status: r.status, body: await r.text() });
+    // 页面必须在 pella 同源下，否则跨域直接 Failed to fetch；
+    // 即使跨域也不许把异常抛给 Python —— 抛出会让整个 main() 崩掉。
+    try {
+        const r = await fetch("https://api.pella.app" + path, opt);
+        return JSON.stringify({ status: r.status, body: await r.text() });
+    } catch (e) {
+        return JSON.stringify({ status: 0, body: String(e) });
+    }
 }"""
 
 JS_LOGGED_IN = """() => {
@@ -211,18 +217,27 @@ async def main():
             tg_send(msg)
             return
 
-        # ---- 逐条领取：点开广告门禁页，等 claimed 翻真 ----
+        # ---- 逐条领取：门禁页单独开一个 tab，主 page 必须留在 pella 同源，
+        # ---- 否则后续 fetch 全变跨域（线上就是死在这），崩溃前还打印了一堆假成功。
         for item in pending:
             url = item.get("link") or ""
-            print("领取 %.0f 小时:", item.get("reward"), url)
+            print("领取 %d 小时: %s" % (item.get("reward") or 0, url))
             if not url:
                 continue
+            gate = None
             try:
-                await page.goto(url, {"waitUntil": "domcontentloaded", "timeout": 60000})
+                gate = await browser.newPage()
+                await gate.goto(url, {"waitUntil": "domcontentloaded", "timeout": 60000})
             except Exception as e:
                 print("打开链接失败:", e)
+                if gate:
+                    try:
+                        await gate.close()
+                    except Exception:
+                        pass
                 continue
             # 门禁页要人点/过盾，这里只等 credited，等不到就如实报告
+            credited = False
             for _ in range(12):
                 await asyncio.sleep(5)
                 chk = await detail()
@@ -233,10 +248,15 @@ async def main():
                        if l.get("id") == item.get("id") and l.get("claimed")]
                 if got:
                     claimed += 1
-                    print("领取成功 +%.0f 小时" % (item.get("reward") or 0))
+                    credited = True
+                    print("领取成功 +%d 小时" % (item.get("reward") or 0))
                     break
-            else:
+            if not credited:
                 print("等待超时，链接仍未标记为已领取（广告门禁未通过）")
+            try:
+                await gate.close()
+            except Exception:
+                pass
 
         # ---- 重新读一次真实到期时间 ----
         info2 = await detail()
