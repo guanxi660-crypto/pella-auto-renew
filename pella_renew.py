@@ -43,6 +43,7 @@ TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
 TIME_FMT = "%H:%M:%S %d/%m/%Y"
 UTC = dt.timezone.utc
 
+ALLOWED_PAGES: set = set()   # 我们自己开/要用的页面；其它（广告弹的）一律关掉
 DETAILED: dict = {}   # 最近一次 /server/detailed 的响应体
 RENEW: list = []      # 本页发的 /server/renew 结果 (status, body)
 
@@ -116,6 +117,16 @@ async def on_response(resp):
             DETAILED.update(j)
         elif "api.pella.app/server/renew?" in url and req.method == "POST":
             RENEW.append((resp.status, (await resp.text())[:200]))
+    except Exception:
+        pass
+
+
+async def close_stray_page(p):
+    """假点击/广告会 window.open 出新标签页，留着没用还占内存。"""
+    await asyncio.sleep(1)
+    try:
+        if p not in ALLOWED_PAGES:
+            await p.close()
     except Exception:
         pass
 
@@ -206,21 +217,22 @@ async def wait_enabled(page, cap, timeout=150):
     return None
 
 
-async def wait_step_change(page, old_ref, timeout=90):
-    """点完之后等这一页换掉：ref 变了，或者已经跳到 pella 续期页。"""
+async def wait_step_change(page, old_ref, timeout=15):
+    """点完之后等这一页换掉：ref 变了 / URL 变了 / 按钮没了（正在导航）。
+    点了几秒没反应 = 假点击（弹广告去了），返回 False 让上层重点。"""
     end = time.time() + timeout
     while time.time() < end:
-        await asyncio.sleep(2)
+        await asyncio.sleep(1.5)
         try:
-            await page.wait_for_load_state("domcontentloaded", timeout=5000)
+            await page.wait_for_load_state("domcontentloaded", timeout=3000)
         except Exception:
             pass
-        st = await button_state(page)
         if "/renew/" in page.url:
-            return
-        if st is None or st["ref"] != old_ref:
-            await asyncio.sleep(1)
-            return
+            return True
+        st = await button_state(page)
+        if st is None or st.get("ref") != old_ref:
+            return True
+    return False
 
 
 async def claim(ctx, item, reward):
@@ -229,6 +241,7 @@ async def claim(ctx, item, reward):
     log(f"  ▶ 刷 {reward}h: {link}")
     n0 = len(RENEW)
     page = await ctx.new_page()
+    ALLOWED_PAGES.add(page)
     cap = {"clicks": 0}
     try:
         try:
@@ -237,23 +250,27 @@ async def claim(ctx, item, reward):
             log("    打不开链接:", e)
             return False
 
-        for rnd in range(6):
-            if "/renew/" in page.url:
-                break
+        tries = 0
+        while tries < 12 and "/renew/" not in page.url:
             st = await wait_enabled(page, cap, 150)
             if not st:
                 log("    ✗ 门禁没走完（按钮一直没解锁），页面:", await page_text(page))
                 await page.screenshot(path=f"fail_{reward}h.png")
                 return False
             ref = st.get("ref") or ""
-            log(f"    第 {rnd + 1} 步，点 [{st.get('text', '')}] (ref={ref})")
+            tries += 1
+            log(f"    第 {tries} 次点击 [{st.get('text', '')}] (ref={ref})")
             try:
                 await js_click_submit(page)
             except Exception as e:
                 log("    点击失败:", e)
                 await page.screenshot(path=f"fail_{reward}h.png")
                 return False
-            await wait_step_change(page, ref)
+            if await wait_step_change(page, ref, 15):
+                log("      页面换了")
+            else:
+                log("      没跳转（多半弹了广告），等 2 秒重点")
+                await asyncio.sleep(2)
 
         if "/renew/" not in page.url:
             log("    ✗ 没走到 pella 续期页，停在:", page.url[:110])
@@ -277,6 +294,7 @@ async def claim(ctx, item, reward):
         await page.screenshot(path=f"fail_{reward}h.png")
         return False
     finally:
+        ALLOWED_PAGES.discard(page)
         await page.close()
 
 
@@ -335,8 +353,10 @@ async def main():
             ]
         )
         ctx.on("response", on_response)
+        ctx.on("page", close_stray_page)
 
         page = await ctx.new_page()
+        ALLOWED_PAGES.add(page)
         log("[1/4] 打开服务器页", SERVER_URL)
         await page.goto(SERVER_URL, wait_until="domcontentloaded", timeout=60000)
         st = await wait_detailed(90)
