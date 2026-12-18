@@ -205,8 +205,26 @@ async def main():
         print("服务器状态:", status, "| 到期:", expiry_before)
         print("续期链接:", [(l.get("reward"), l.get("claimed")) for l in links])
 
+        # ---- 结算：真正给到期时间加小时的是这个 POST，不是 claimed 翻真 ----
+        # 前端在打开服务器页时无条件 POST 一次；原项目靠主 page goto(link) 后
+        # 重挂载触发它。我们用独立页签开广告页（保住主 page 同源），所以得自己调。
+        # 放在 pending 判断之前：上一次 claim 过却没结算的，这次也要补上。
+        async def settle():
+            r = await api("/server/renew/update?id=" + server_id, "POST")
+            ok, text = False, ""
+            try:
+                b = json.loads(r.get("body") or "{}")
+                ok = bool(b.get("success"))
+                text = str(b.get("text") or "")
+            except Exception:
+                text = str(r.get("body"))[:200]
+            print("结算 renew/update: HTTP", r.get("status"), "| success:", ok, "|", text)
+            return ok, text
+
+        settled, upd_text = await settle()
+
         pending = [l for l in links if not l.get("claimed")]
-        if not pending:
+        if not pending and not settled:
             msg = (
                 "🇺🇸 Pella 续期通知\n"
                 "⏳ 暂无可领取的链接（今日额度已领完）\n"
@@ -249,7 +267,7 @@ async def main():
                 if got:
                     claimed += 1
                     credited = True
-                    print("领取成功 +%d 小时" % (item.get("reward") or 0))
+                    print("链接已标记领取 +%d 小时" % (item.get("reward") or 0))
                     break
             if not credited:
                 print("等待超时，链接仍未标记为已领取（广告门禁未通过）")
@@ -257,6 +275,10 @@ async def main():
                 await gate.close()
             except Exception:
                 pass
+
+        # ---- 领到新的之后再结算一次 ----
+        if pending:
+            settled, upd_text = await settle()
 
         # ---- 重新读一次真实到期时间 ----
         info2 = await detail()
@@ -267,7 +289,7 @@ async def main():
         # ---- 领到了才重启，否则节点不恢复 ----
         restarted = False
         restart_note = ""
-        if claimed > 0:
+        if claimed > 0 or settled:
             restart_btn = await find_handle(page, JS_FIND_BUTTON, "RESTART")
             if restart_btn:
                 await restart_btn.click()
@@ -279,11 +301,18 @@ async def main():
                 print("没找到 RESTART 按钮，未重启")
                 restart_note = "⚠️ 没找到 RESTART 按钮，节点可能仍需手动重启。"
 
-        if claimed == 0:
+        if claimed == 0 and not settled:
             msg = (
                 "🇺🇸 Pella 续期通知\n"
                 "⚠️ 有可领取链接，但广告门禁未通过（需要人工完成验证）\n"
                 f"⏱ 到期时间：{short_expiry(expiry_before)}\n"
+                f"🖥️ 服务器状态：{status}"
+            )
+        elif not settled:
+            msg = (
+                "🇺🇸 Pella 续期通知\n"
+                f"⚠️ 已领取 {claimed} 条链接，但结算未通过（{upd_text or 'renew/update 未返回 success'}）\n"
+                f"⏱ 到期时间：{short_expiry(expiry_before)} → {short_expiry(expiry_after)}\n"
                 f"🖥️ 服务器状态：{status}"
             )
         else:
