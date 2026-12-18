@@ -33,7 +33,7 @@ import urllib.request
 
 from playwright.async_api import async_playwright
 
-COOKIE_NAME = "placeholder"
+COOKIE_NAME = "__client"
 SERVER_ID = os.environ.get("SERVER_ID", "51b4682180514daa8f65cc052a16487c")
 SERVER_URL = f"https://www.pella.app/server/{SERVER_ID}"
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
