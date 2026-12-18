@@ -1,28 +1,40 @@
 # pella-auto-renew
 
-Pella.app 免费服务器自动续期：每天定时登录面板，领取所有可用的
-"Claim 16 Hours" 续期链接（每条 +16 小时，每天刷新两条）。
+Pella.app 免费服务器自动续期：每天定时用 cookie 登录面板，把页面上的
+cuty 短链广告门禁真走完，最后由 pella 续期页自己把时长加上。
 
-## 续期机制（2026-11-11 实测）
+## 真实流程（2026-12-18 抓包还原）
 
-- 服务器详情页右侧 EXPIRY 面板里有两条续期链接（按钮文字均为
-  "Claim 16 Hours"，链接形如 `https://pella.app/renew/<32 位 hex>`）。
-- 每条领取成功 +16 小时，两条都领 = +32 小时/天，服务器每天消耗 24 小时，
-  净增约 8 小时/天，续得上。
-- 链接每 24 小时刷新一次；领过后按钮变 "Claimed"。
-- 登录方式为注入 Clerk 会话 cookie `__client`（浏览器 DevTools 里复制），
-  不需要邮箱密码；cookie 失效后重新导出一次即可。
+1. 注入 Clerk 会话 cookie 打开服务器页；页面自己会请求
+   `GET api.pella.app/server/detailed?id=<id>`，从这个 JSON 取
+   `expiry`（UTC 的 `HH:MM:SS DD/MM/YYYY`）和 `renew_links`。
+   ⚠️ 页面上那句 `Your server is expiring in -45 Hours ...` 是前端自己算错的，不能用它判时间。
+2. 只刷 `cuty.io` 那条链接（`srnky.com` 的 32 小时那条不自动做）。门禁少一步都不给时长：
+   - `cuty.io/<slug>` → `cuttty.com/<slug>`
+   - 第 1 页：等 ladder 锁放开 → 点 Continue
+   - 第 2 页：Turnstile 验证 → 点 I am not a robot
+   - 第 3 页：8 秒倒计时 → 点 Go
+   - `POST cuttty.com/go/<slug>` → 302 `https://pella.app/renew/<token>`
+   - 该页前端自己 `POST api.pella.app/server/renew?id=<token>` → `{"success":"Server renewed succesfully"}`
+3. 回读 `/server/detailed` 对比 expiry 确认时长真加上了 → 点 RESTART → TG 通知。
+
+## 实现要点
+
+- Playwright + Chromium，`headless=False` 运行（CI 里套 `xvfb-run -a`）：短链门禁要真浏览器。
+- 按钮用 `aria-disabled` 锁，光看 `.disabled` 会点早。
+- 广告 iframe 常盖住按钮，Playwright 坐标点击会超时 → 直接触发元素的 `click()`。
+- 时间一律以 API 返回的 `expiry`（UTC）为准。
 
 ## 定时
 
-- 每天北京时间 06:30 和 18:30 各跑一次（`30 22 * * *` / `30 10 * * *` UTC）。
-- 每次领取所有未领的链接；无可领链接时只汇报剩余时间，不报错。
+- 每天北京时间 06:30 / 18:30（`30 22 * * *` / `30 10 * * *` UTC）。
+- 没有 cuty 链接时只汇报剩余时间，不报错。
 
 ## Secrets（仓库 Settings -> Secrets and variables -> Actions）
 
 | Secret | 说明 |
 |---|---|
-| `PELLA_COOKIE` | 浏览器 Cookie 里 `__client` 的值（登录 pella 后在 DevTools → Application → Cookies 里复制） |
+| `PELLA_COOKIE` | 登录 pella 后 DevTools → Application → Cookies 里那个 Clerk 会话 cookie 的值 |
 | `TG_BOT_TOKEN` | Telegram 机器人 token（通知用） |
 | `TG_CHAT_ID` | Telegram 通知目标 chat id |
 
