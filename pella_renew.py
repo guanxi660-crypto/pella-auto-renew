@@ -8,7 +8,7 @@
      expiry（UTC 的 "HH:MM:SS DD/MM/YYYY"）和 renew_links。
      页面上那句 "is expiring in -45 Hours" 是前端自己算错的，不能拿来判时间。
 
-  2. 每条可领链接必须真的把短链门禁走完，少一步都不给时长：
+  2. 只刷 cuty.io 那条可领链接（srnky.com 那套 32h 不自动做），门禁必须真走完：
         cuty.io/<slug>  ->  302 cuttty.com/<slug>
         第 1 页  #submit-button 等 ladder 放开（Continue）
         第 2 页  Turnstile 验证（I am not a robot）
@@ -29,6 +29,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 from playwright.async_api import async_playwright
@@ -64,6 +65,12 @@ def tg_send(text):
             log("TG 通知状态:", r.status, r.read().decode()[:160])
     except Exception as e:
         log("TG 通知失败:", e)
+
+
+def is_cuty(link):
+    """只自动刷 cuty.io 这条链（cuttty.com 是它的落地域名）；srnky.com 那套参数不碰。"""
+    host = (urllib.parse.urlsplit(link or "").netloc or "").lower()
+    return host.endswith("cuty.io") or host.endswith("cuttty.com")
 
 
 def parse_expiry(s):
@@ -344,25 +351,29 @@ async def main():
 
         expiry0 = st.get("expiry", "")
         links = [l for l in (st.get("renew_links") or []) if not l.get("claimed")]
+        cuty_links = [l for l in links if is_cuty(l.get("link"))]
+        skipped = [l for l in links if not is_cuty(l.get("link"))]
         log(f"      状态: {st.get('status')} | 到期(UTC): {expiry0} | {human_left(expiry0)}")
-        log(f"      可领链接 {len(links)} 条:")
-        for l in links:
+        log(f"      可领链接 {len(links)} 条（只刷 cuty，{len(cuty_links)} 条）:")
+        for l in cuty_links:
             log(f"        {l.get('reward')}h  {l.get('link')}")
+        for l in skipped:
+            log(f"        [跳过] {l.get('reward')}h  {l.get('link')}")
 
-        if not links:
+        if not cuty_links:
             log("[2/4] 没有可领链接，直接看时间")
             log("[4/4] 结束")
             tg_send(
-                "🇺🇸 Pella 续期通知\nℹ️ 今天没有可领链接（都领过了）\n"
+                "🇺🇸 Pella 续期通知\nℹ️ 今天没有 cuty 链接可刷（已领过 / 只剩其它短链，跳过）\n"
                 f"⏱ 到期(UTC)：{expiry0}（{human_left(expiry0)}）\n"
                 f"🖥️ 服务器状态：{st.get('status')}"
             )
             await browser.close()
             return
 
-        log("[2/4] 开始刷短链门禁")
+        log("[2/4] 开始刷 cuty 门禁")
         claimed = 0
-        for item in links:
+        for item in cuty_links:
             if await claim(ctx, item, item.get("reward")):
                 claimed += 1
 
@@ -396,7 +407,7 @@ async def main():
             msg = (
                 "🇺🇸 Pella 续期通知\n"
                 "⚠️ 没续上：到期时间没变\n"
-                f"链接 {len(links)} 条，成功 {claimed} 条\n"
+                f"cuty 链接 {len(cuty_links)} 条，成功 {claimed} 条\n"
                 f"⏱ 到期(UTC)：{expiry1 or expiry0}（{human_left(expiry1 or expiry0)}）\n"
                 f"🖥️ 服务器状态：{(st2 or {}).get('status')}"
             )
