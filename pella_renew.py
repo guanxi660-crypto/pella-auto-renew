@@ -168,6 +168,13 @@ async def main():
         links = await page.evaluate(JS_CLAIM_LINKS)
         print("找到可领取的链接:", len(links), links)
         if not links:
+            print("---DEBUG 页面文字---")
+            print((await page.evaluate("() => document.body.innerText"))[:1200])
+            print("---DEBUG 锚点---")
+            print(await page.evaluate(
+                "() => [...document.querySelectorAll('a')].map(a => (a.textContent||'').trim().slice(0,40) + ' => ' + (a.getAttribute('href')||'')).filter(Boolean).slice(0,30)"
+            ))
+        if not links:
             msg = (
                 "🇫🇷 Pella 续期通知\n"
                 "⏳ 暂无可领取的链接（两条都已领过或未刷新）\n"
