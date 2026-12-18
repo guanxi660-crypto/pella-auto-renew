@@ -200,7 +200,7 @@ async def main():
             )
             if ok:
                 claimed += 1
-                print("领取成功 +16h")
+                print("领取成功")
             else:
                 txt = (await page.evaluate("() => document.body.innerText"))[:300]
                 print("领取未确认成功，页面文字:", txt)
@@ -226,13 +226,21 @@ async def main():
                 print("没找到 RESTART 按钮，未重启")
                 restart_note = "⚠️ 没找到 RESTART 按钮，节点可能仍需手动重启。"
 
-        msg = (
-            "🇫🇷 Pella 续期通知\n"
-            f"✅ 续期成功：领取 {claimed} 条链接（每条 +16 小时）\n"
-            f"⏱ 剩余时间：{short_expiry(expiry_before)} → {short_expiry(expiry_after)}\n"
-            f"{restart_note}\n"
-            "🖥️ 服务器 pella-node 仍在运行。"
-        )
+        if claimed == 0:
+            msg = (
+                "🇫🇷 Pella 续期通知\n"
+                "⚠️ 有可领取的链接，但广告页需人工点击/过盾，本次未领到\n"
+                f"⏱ 剩余时间：{short_expiry(expiry_before)} → {short_expiry(expiry_after)}\n"
+                "🖥️ 服务器 pella-node 仍在运行。"
+            )
+        else:
+            msg = (
+                "🇫🇷 Pella 续期通知\n"
+                f"✅ 续期成功：领取 {claimed} 条链接\n"
+                f"⏱ 剩余时间：{short_expiry(expiry_before)} → {short_expiry(expiry_after)}\n"
+                f"{restart_note}\n"
+                "🖥️ 服务器 pella-node 仍在运行。"
+            )
         print(msg)
         tg_send(msg)
     finally:
