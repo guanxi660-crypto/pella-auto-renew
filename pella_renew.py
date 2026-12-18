@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pella.app 免费服务器自动续期。
 
-流程：登录面板 -> 打开服务器详情页 -> 领取所有可用的 "Claim 16 Hours" 链接
-（每条 +16 小时，每天刷新两条）-> 读新的剩余有效期 -> 点 RESTART 重启一次
+流程：登录面板 -> 打开服务器详情页 -> 领取所有可用的广告链接
+（每条奖励 24/32 小时不等，每天刷新两条）-> 读新的剩余有效期 -> 点 RESTART 重启一次
 （领完不重启节点不恢复；面板上没有一键 Redeploy，New Deploy 要重新传 zip，
 RESTART 即等效操作）-> TG 通知。
 环境变量：PELLA_COOKIE / TG_BOT_TOKEN / TG_CHAT_ID / SERVER_URL
