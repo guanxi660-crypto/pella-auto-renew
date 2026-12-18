@@ -23,10 +23,19 @@ SERVER_URL = os.environ.get(
 
 
 def short_expiry(s):
-    m = re.search(r"expires in ([0-9A-Z ]+?)\.", s or "")
+    """页面写的是 'Your server is expiring in -45 Hours 50 Minutes.'，
+    老版是 'Your server expires in 2D 5H 30M.'，两种都认。"""
+    m = re.search(r"(?:is expiring|expires) in\s*(.+?)\.", s or "", re.I)
     if not m:
         return s or "未读到"
-    return re.sub(r"(\d+)D", r"\1天", re.sub(r"(\d+)H", r"\1小时", re.sub(r"(\d+)M", r"\1分钟", m.group(1))))
+    t = m.group(1)
+    t = re.sub(r"(\d+)\s*Days?", r"\1天", t)
+    t = re.sub(r"(\d+)\s*Hours?", r"\1小时", t)
+    t = re.sub(r"(\d+)\s*Minutes?", r"\1分钟", t)
+    t = re.sub(r"(\d+)D\b", r"\1天", t)
+    t = re.sub(r"(\d+)H\b", r"\1小时", t)
+    t = re.sub(r"(\d+)M\b", r"\1分钟", t)
+    return t.strip()
 
 
 def tg_send(text):
@@ -65,13 +74,14 @@ JS_FIND_BUTTON = """(label) => {
 }"""
 
 JS_EXPIRY = """() => {
-    const m = document.body.innerText.match(/Your server expires in[^\\n]*/i);
+    const m = document.body.innerText.match(/Your server (?:is expiring|expires) in[^\\n]*/i);
     return m ? m[0].trim() : "";
 }"""
 
 JS_CLAIM_LINKS = """() => {
+    // 新版按钮文案是 "Add 24 Hours (cuty)" / "Add 32 Hours"，老版是 "Claim 24 Hours"
     const links = [...document.querySelectorAll("a")].filter(a =>
-        a.offsetParent !== null && a.textContent.includes("Claim ")
+        a.offsetParent !== null && /^(Add|Claim)\\s+\\d+\\s*Hours?/i.test(a.textContent.trim())
     );
     return links.map(a => a.getAttribute("href")).filter(Boolean);
 }"""
@@ -167,13 +177,6 @@ async def main():
         print("领取前剩余时间:", expiry_before)
         links = await page.evaluate(JS_CLAIM_LINKS)
         print("找到可领取的链接:", len(links), links)
-        if not links:
-            print("---DEBUG 页面文字---")
-            print((await page.evaluate("() => document.body.innerText"))[:1200])
-            print("---DEBUG 锚点---")
-            print(await page.evaluate(
-                "() => [...document.querySelectorAll('a')].map(a => (a.textContent||'').trim().slice(0,40) + ' => ' + (a.getAttribute('href')||'')).filter(Boolean).slice(0,30)"
-            ))
         if not links:
             msg = (
                 "🇫🇷 Pella 续期通知\n"
