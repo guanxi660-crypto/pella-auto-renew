@@ -315,6 +315,14 @@ async def claim(ctx, item, reward):
                 break
             await asyncio.sleep(1)
         if len(RENEW) > n0:
+            # /renew 页还在 Claiming 时提前关页会掐断领取请求，等它跑完
+            for _ in range(60):
+                try:
+                    if "claiming" not in (await page.content()).lower():
+                        break
+                except Exception:
+                    break
+                await asyncio.sleep(2)
             code, body = RENEW[-1]
             log(f"    /server/renew -> HTTP {code} {body}")
             if "renewed" in body.lower():
@@ -341,6 +349,45 @@ async def click_restart(page):
         return True
     except Exception as e:
         log("没点到 RESTART:", e)
+        return False
+
+
+async def click_start(page):
+    """服务器没在跑（STOPPED/SUSPENDED）先把 START 点起来，不然续完还是停的。"""
+    try:
+        hit = await page.evaluate(
+            """() => {
+                const bs = [...document.querySelectorAll('button')];
+                const b = bs.find(x => (x.textContent || '').trim().toUpperCase() === 'START');
+                if (!b) return false;
+                b.scrollIntoView({block: 'center'});
+                b.click();
+                return true;
+            }"""
+        )
+        if not hit:
+            log("      页面上没有 START 按钮")
+            return False
+        log("      已点 START，等 15 秒")
+        await asyncio.sleep(15)
+        return True
+    except Exception as e:
+        log("      点 START 失败:", e)
+        return False
+
+
+async def cooling(page):
+    """续期按钮还在冷却时，锚点 class 会带 opacity-50 / pointer-events-none，点了也白点。"""
+    try:
+        return await page.evaluate(
+            r"""() => {
+                const as = [...document.querySelectorAll('a[href]')];
+                const linkRe = /(cuty\.io|cuttty\.com|srnky\.com|tpi\.li)/i;
+                return as.some(a => linkRe.test(a.getAttribute('href') || '')
+                    && /opacity-50|pointer-events-none/.test(a.className || ''));
+            }"""
+        )
+    except Exception:
         return False
 
 
@@ -438,6 +485,26 @@ async def main():
             log("[4/4] 结束")
             tg_send(
                 "🇺🇸 Pella 续期通知\nℹ️ 今天没有 cuty 链接可刷（已领过 / 只剩其它短链，跳过）\n"
+                f"⏱ 到期(UTC)：{expiry0}（{human_left(expiry0)}）\n"
+                f"🖥️ 服务器状态：{st.get('status')}"
+            )
+            await browser.close()
+            return
+
+        # 服务器没在跑就先拉起来（照抄原项目：先 START 再判时间）
+        if (st.get("status") or "").lower() != "running":
+            log("      状态不是 running，先点 START")
+            if await click_start(page):
+                st = await refresh_state(page, 90) or st
+                expiry0 = st.get("expiry", expiry0)
+                log(f"      起来后: {st.get('status')} | 到期(UTC): {expiry0} | {human_left(expiry0)}")
+
+        # 按钮冷却中就别刷了，白点一轮
+        if await cooling(page):
+            log("[2/4] 续期按钮还在冷却，今天先不刷")
+            tg_send(
+                "🇺🇸 Pella 续期通知\n"
+                "🕒 续期按钮还在冷却（没到可领时间），今天不刷\n"
                 f"⏱ 到期(UTC)：{expiry0}（{human_left(expiry0)}）\n"
                 f"🖥️ 服务器状态：{st.get('status')}"
             )
