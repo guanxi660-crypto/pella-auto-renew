@@ -485,6 +485,7 @@ async def main():
         cuty_links = [l for l in links if is_cuty(l.get("link"))]
         skipped = [l for l in links if not is_cuty(l.get("link"))]
         log(f"      状态: {st.get('status')} | 到期(UTC): {expiry0} | {human_left(expiry0)}")
+        log(f"      detailed 字段: {','.join(sorted(st.keys()))}")
         log(f"      可领链接 {len(links)} 条（只刷 cuty，{len(cuty_links)} 条）:")
         for l in cuty_links:
             log(f"        {l.get('reward')}h  {l.get('link')}")
