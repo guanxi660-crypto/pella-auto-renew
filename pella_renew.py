@@ -148,7 +148,9 @@ def cooldown_left(st):
 # 冷却只剩这么多时，等它解冻再续，而不是直接放弃这一轮。
 # 到期点和解冻点是同一个点（到期 = 续期时刻 + 24h，冷却也是），不等的话这次 run
 # 只能放弃，服务器要空等到下一次 run 才会被续上。
-COOLDOWN_WAIT_MAX = 30 * 60
+# 阈值给 60 分钟：实测 GitHub 的 cron 会比名义时间提前约 36 分钟触发，
+# 阈值小于这个提前量就会刚好错过解冻点。
+COOLDOWN_WAIT_MAX = 60 * 60
 
 
 def wait_cooldown(sb, st, seconds):
